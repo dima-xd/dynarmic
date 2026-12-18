@@ -597,20 +597,13 @@ void EmitIR<IR::Opcode::A32CallSupervisor>(oaknut::CodeGenerator& code, EmitCont
     auto args = ctx.reg_alloc.GetArgumentInfo(inst);
     ctx.reg_alloc.PrepareForCall();
 
-    if (ctx.conf.enable_cycle_counting) {
-        code.LDR(X1, SP, offsetof(StackLayout, cycles_to_run));
-        code.SUB(X1, X1, Xticks);
-        EmitRelocation(code, ctx, LinkTarget::AddTicks);
-    }
-
+    // The tick budget is tracked entirely in Xticks and synced by the run
+    // prelude. Syncing to the host around every SVC added two host calls to
+    // every platform import and syscall without affecting when the slice ends:
+    // the prelude still stops at Xticks <= 0 and accounts the consumed ticks
+    // on exit.
     code.MOV(W1, args[0].GetImmediateU32());
     EmitRelocation(code, ctx, LinkTarget::CallSVC);
-
-    if (ctx.conf.enable_cycle_counting) {
-        EmitRelocation(code, ctx, LinkTarget::GetTicksRemaining);
-        code.STR(X0, SP, offsetof(StackLayout, cycles_to_run));
-        code.MOV(Xticks, X0);
-    }
 }
 
 template<>
