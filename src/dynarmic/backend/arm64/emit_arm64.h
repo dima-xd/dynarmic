@@ -42,6 +42,7 @@ using CodePtr = std::byte*;
 
 enum class LinkTarget {
     ReturnToDispatcher,
+    FastDispatchHint,
     ReturnFromRunCode,
     ReadMemory8,
     ReadMemory16,

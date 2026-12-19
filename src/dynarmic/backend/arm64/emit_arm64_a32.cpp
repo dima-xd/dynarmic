@@ -93,6 +93,12 @@ void EmitA32Terminal(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Term::Li
     EmitRelocation(code, ctx, LinkTarget::ReturnToDispatcher);
 }
 
+// The guest has written the target to its PC.
+static void EmitIndirectBranch(oaknut::CodeGenerator& code, EmitContext& ctx, bool is_single_step) {
+    const bool fast_dispatch = ctx.conf.HasOptimization(OptimizationFlag::FastDispatch) && !is_single_step;
+    EmitRelocation(code, ctx, fast_dispatch ? LinkTarget::FastDispatchHint : LinkTarget::ReturnToDispatcher);
+}
+
 void EmitA32Terminal(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Term::PopRSBHint, IR::LocationDescriptor, bool is_single_step) {
     if (ctx.conf.HasOptimization(OptimizationFlag::ReturnStackBuffer) && !is_single_step) {
         oaknut::Label fail;
@@ -115,13 +121,11 @@ void EmitA32Terminal(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Term::Po
         code.l(fail);
     }
 
-    EmitRelocation(code, ctx, LinkTarget::ReturnToDispatcher);
+    EmitIndirectBranch(code, ctx, is_single_step);
 }
 
-void EmitA32Terminal(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Term::FastDispatchHint, IR::LocationDescriptor, bool) {
-    EmitRelocation(code, ctx, LinkTarget::ReturnToDispatcher);
-
-    // TODO: Implement FastDispatchHint optimization
+void EmitA32Terminal(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Term::FastDispatchHint, IR::LocationDescriptor, bool is_single_step) {
+    EmitIndirectBranch(code, ctx, is_single_step);
 }
 
 void EmitA32Terminal(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Term::If terminal, IR::LocationDescriptor initial_location, bool is_single_step) {

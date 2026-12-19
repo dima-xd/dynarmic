@@ -70,10 +70,48 @@ CodePtr AddressSpace::GetOrEmit(IR::LocationDescriptor descriptor) {
     return block_info.entry_point;
 }
 
+bool AddressSpace::UsingFastDispatch() {
+    return fast_dispatch_table != nullptr;
+}
+
+void AddressSpace::PublishFastDispatch(IR::LocationDescriptor descriptor, CodePtr code_ptr) {
+    if (!UsingFastDispatch()) {
+        return;
+    }
+
+    FastDispatchEntry& entry = (*fast_dispatch_table)[FastDispatchIndex(descriptor.Value())];
+    entry.code_ptr = code_ptr;
+    entry.location_descriptor = descriptor.Value();
+}
+
+void AddressSpace::ClearFastDispatchTable() {
+    if (!UsingFastDispatch()) {
+        return;
+    }
+
+    for (FastDispatchEntry& entry : *fast_dispatch_table) {
+        entry.location_descriptor = kEmptyDescriptor;
+    }
+}
+
+void AddressSpace::RetireFastDispatch(IR::LocationDescriptor descriptor) {
+    if (!UsingFastDispatch()) {
+        return;
+    }
+
+    // The slot may hold another location, which is still valid.
+    FastDispatchEntry& entry = (*fast_dispatch_table)[FastDispatchIndex(descriptor.Value())];
+    if (entry.location_descriptor == descriptor.Value()) {
+        entry.location_descriptor = kEmptyDescriptor;
+    }
+}
+
 void AddressSpace::InvalidateBasicBlocks(const tsl::robin_set<IR::LocationDescriptor>& descriptors) {
     UnprotectCodeMemory();
 
     for (const auto& descriptor : descriptors) {
+        RetireFastDispatch(descriptor);
+
         const auto iter = block_entries.find(descriptor);
         if (iter == block_entries.end()) {
             continue;
@@ -90,6 +128,7 @@ void AddressSpace::InvalidateBasicBlocks(const tsl::robin_set<IR::LocationDescri
 }
 
 void AddressSpace::ClearCache() {
+    ClearFastDispatchTable();
     block_entries.clear();
     reverse_block_entries.clear();
     block_infos.clear();
@@ -142,6 +181,9 @@ void AddressSpace::Link(EmittedBlockInfo& block_info) {
         switch (target) {
         case LinkTarget::ReturnToDispatcher:
             c.B(prelude_info.return_to_dispatcher);
+            break;
+        case LinkTarget::FastDispatchHint:
+            c.B(prelude_info.fast_dispatch_hint);
             break;
         case LinkTarget::ReturnFromRunCode:
             c.B(prelude_info.return_from_run_code);

@@ -5,7 +5,9 @@
 
 #pragma once
 
+#include <array>
 #include <map>
+#include <memory>
 #include <optional>
 
 #include <mcl/stdint.hpp>
@@ -39,6 +41,9 @@ public:
 
     CodePtr GetOrEmit(IR::LocationDescriptor descriptor);
 
+    // Call after GetOrEmit, which can clear the cache.
+    void PublishFastDispatch(IR::LocationDescriptor descriptor, CodePtr code_ptr);
+
     void InvalidateBasicBlocks(const tsl::robin_set<IR::LocationDescriptor>& descriptors);
 
     void ClearCache();
@@ -69,6 +74,31 @@ protected:
 
     FakeCall FastmemCallback(u64 host_pc);
 
+    // Host entry points of indirect branch targets. Only allocated when the
+    // frontend uses it.
+    struct alignas(16) FastDispatchEntry {
+        u64 location_descriptor;
+        CodePtr code_ptr;
+    };
+    static_assert(sizeof(FastDispatchEntry) == 16, "the emitted handler scales the index by 16");
+
+    // No A32 descriptor has the top bits of its upper word set.
+    static constexpr u64 kEmptyDescriptor = ~u64(0);
+    static constexpr size_t kFastDispatchBits = 16;
+    static constexpr size_t kFastDispatchSize = size_t(1) << kFastDispatchBits;
+    // Fibonacci hashing. The emitted handler does the same.
+    static constexpr u64 kFastDispatchMultiplier = 0x9e3779b97f4a7c15ull;
+
+    static size_t FastDispatchIndex(u64 descriptor) {
+        return static_cast<size_t>((descriptor * kFastDispatchMultiplier) >> (64 - kFastDispatchBits));
+    }
+
+    bool UsingFastDispatch();
+    void ClearFastDispatchTable();
+    void RetireFastDispatch(IR::LocationDescriptor descriptor);
+
+    std::unique_ptr<std::array<FastDispatchEntry, kFastDispatchSize>> fast_dispatch_table;
+
     const size_t code_cache_size;
     oaknut::CodeBlock mem;
     oaknut::CodeGenerator code;
@@ -90,6 +120,7 @@ protected:
         RunCodeFuncType run_code;
         RunCodeFuncType step_code;
         void* return_to_dispatcher;
+        void* fast_dispatch_hint;
         void* return_from_run_code;
 
         void* read_memory_8;
