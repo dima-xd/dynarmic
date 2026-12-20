@@ -48,7 +48,13 @@ IR::Block TranslateArm(LocationDescriptor descriptor, TranslateCallbacks* tcb, c
             } else if (const auto decoder = DecodeArm<TranslatorVisitor>(*arm_instruction)) {
                 should_continue = decoder->get().call(visitor, *arm_instruction);
             } else {
-                should_continue = visitor.arm_UDF();
+                // Unallocated ARM encodings are conditional UDFs; false conditions are NOPs.
+                const Cond cond = static_cast<Cond>((*arm_instruction >> 28) & 0xfu);
+                if (visitor.ArmConditionPassed(cond)) {
+                    should_continue = visitor.arm_UDF();
+                } else {
+                    should_continue = true;
+                }
             }
         } else {
             visitor.current_instruction_size = 4;
