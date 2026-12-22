@@ -191,6 +191,18 @@ void AddressSpace::Link(EmittedBlockInfo& block_info) {
         case LinkTarget::ExclusiveReadMemory128:
             c.BL(prelude_info.exclusive_read_memory_128);
             break;
+        case LinkTarget::WrappedExclusiveReadMemory8:
+            c.BL(prelude_info.wrapped_exclusive_read_memory_8);
+            break;
+        case LinkTarget::WrappedExclusiveReadMemory16:
+            c.BL(prelude_info.wrapped_exclusive_read_memory_16);
+            break;
+        case LinkTarget::WrappedExclusiveReadMemory32:
+            c.BL(prelude_info.wrapped_exclusive_read_memory_32);
+            break;
+        case LinkTarget::WrappedExclusiveReadMemory64:
+            c.BL(prelude_info.wrapped_exclusive_read_memory_64);
+            break;
         case LinkTarget::WriteMemory8:
             c.BL(prelude_info.write_memory_8);
             break;
@@ -235,6 +247,18 @@ void AddressSpace::Link(EmittedBlockInfo& block_info) {
             break;
         case LinkTarget::ExclusiveWriteMemory128:
             c.BL(prelude_info.exclusive_write_memory_128);
+            break;
+        case LinkTarget::WrappedExclusiveWriteMemory8:
+            c.BL(prelude_info.wrapped_exclusive_write_memory_8);
+            break;
+        case LinkTarget::WrappedExclusiveWriteMemory16:
+            c.BL(prelude_info.wrapped_exclusive_write_memory_16);
+            break;
+        case LinkTarget::WrappedExclusiveWriteMemory32:
+            c.BL(prelude_info.wrapped_exclusive_write_memory_32);
+            break;
+        case LinkTarget::WrappedExclusiveWriteMemory64:
+            c.BL(prelude_info.wrapped_exclusive_write_memory_64);
             break;
         case LinkTarget::CallSVC:
             c.BL(prelude_info.call_svc);
