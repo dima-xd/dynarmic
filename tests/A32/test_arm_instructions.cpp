@@ -251,6 +251,42 @@ TEST_CASE("arm: Test InvalidateCacheRange", "[arm][A32]") {
     REQUIRE(jit.Cpsr() == 0x000001d0);
 }
 
+TEST_CASE("arm: Test InvalidateCacheRange (indirect branch target)", "[arm][A32]") {
+    ArmTestEnv test_env;
+    A32::UserConfig config = GetUserConfig(&test_env);
+    config.optimizations |= OptimizationFlag::FastDispatch;
+    A32::Jit jit{config};
+
+    SECTION("bx r0") {
+        test_env.code_mem = {0xe12fff10};
+    }
+    SECTION("bx lr, not in the return stack buffer") {
+        test_env.code_mem = {0xe12fff1e};
+    }
+    test_env.code_mem.push_back(0xeafffffe);  // b +#0 (infinite loop)
+    test_env.code_mem.push_back(0xe3a01005);  // mov r1, #5
+    test_env.code_mem.push_back(0xeafffffe);  // b +#0 (infinite loop)
+
+    const auto run = [&] {
+        jit.Regs() = {};
+        jit.Regs()[0] = 8;
+        jit.Regs()[14] = 8;
+        jit.SetCpsr(0x000001d0);  // User-mode
+        test_env.ticks_left = 3;
+        jit.Run();
+    };
+
+    run();
+    REQUIRE(jit.Regs()[1] == 5);
+
+    test_env.code_mem[2] = 0xe3a01007;  // mov r1, #7
+    jit.InvalidateCacheRange(/*start_memory_location = */ 8, /* length_in_bytes = */ 4);
+
+    run();
+    REQUIRE(jit.Regs()[1] == 7);
+    REQUIRE(jit.Regs()[15] == 0x0000000c);
+}
+
 TEST_CASE("arm: Step blx", "[arm]") {
     ArmTestEnv test_env;
     A32::UserConfig config = GetUserConfig(&test_env);

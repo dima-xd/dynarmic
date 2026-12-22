@@ -333,6 +333,67 @@ void A32AddressSpace::EmitPrelude() {
         code.dx(mcl::bit_cast<u64>(Common::FptrCast(fn)));
     }
 
+    // Indirect branches look their target up in a table the emitted code can
+    // read, instead of calling into C++.
+    prelude_info.fast_dispatch_hint = prelude_info.return_to_dispatcher;
+    if (conf.HasOptimization(OptimizationFlag::FastDispatch)) {
+        fast_dispatch_table = std::make_unique<std::array<FastDispatchEntry, kFastDispatchSize>>();
+
+        prelude_info.fast_dispatch_hint = code.xptr<void*>();
+
+        oaknut::Label miss, l_this, l_addr, l_table, l_multiplier;
+
+        // The dispatcher's checks. Halting matters for correctness too: a queued
+        // cache invalidation has to be applied before the table is read again.
+        code.LDAR(Wscratch0, Xhalt);
+        code.CBNZ(Wscratch0, return_from_run_code);
+
+        if (conf.enable_cycle_counting) {
+            code.CMP(Xticks, 0);
+            code.B(LE, return_from_run_code);
+        }
+
+        // regs[15] and upper_location_descriptor together are the descriptor.
+        static_assert(offsetof(A32JitState, regs) + 16 * sizeof(u32) == offsetof(A32JitState, upper_location_descriptor));
+        code.LDUR(X0, Xstate, offsetof(A32JitState, regs) + 15 * sizeof(u32));
+
+        // Must match FastDispatchIndex.
+        code.LDR(Xscratch0, l_multiplier);
+        code.MUL(Xscratch0, X0, Xscratch0);
+        code.LSR(Xscratch0, Xscratch0, 64 - kFastDispatchBits);
+        code.LDR(Xscratch1, l_table);
+        code.ADD(Xscratch0, Xscratch1, Xscratch0, LSL, 4);
+
+        code.LDP(X1, X2, Xscratch0, 0);
+        code.CMP(X0, X1);
+        code.B(NE, miss);
+        code.BR(X2);
+
+        code.l(miss);
+        code.LDR(X0, l_this);
+        code.MOV(X1, Xstate);
+        code.LDR(Xscratch0, l_addr);
+        code.BLR(Xscratch0);
+        code.BR(X0);
+
+        const auto fn = [](A32AddressSpace& self, A32JitState& context) -> CodePtr {
+            const IR::LocationDescriptor descriptor = context.GetLocationDescriptor();
+            const CodePtr code_ptr = self.GetOrEmit(descriptor);
+            self.PublishFastDispatch(descriptor, code_ptr);
+            return code_ptr;
+        };
+
+        code.align(8);
+        code.l(l_this);
+        code.dx(mcl::bit_cast<u64>(this));
+        code.l(l_addr);
+        code.dx(mcl::bit_cast<u64>(Common::FptrCast(fn)));
+        code.l(l_table);
+        code.dx(mcl::bit_cast<u64>(fast_dispatch_table->data()));
+        code.l(l_multiplier);
+        code.dx(kFastDispatchMultiplier);
+    }
+
     prelude_info.return_from_run_code = code.xptr<void*>();
     {
         code.l(return_from_run_code);

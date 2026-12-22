@@ -509,6 +509,9 @@ void A64AddressSpace::EmitPrelude() {
         code.dx(mcl::bit_cast<u64>(Common::FptrCast(fn)));
     }
 
+    // The A64 frontend does not use this yet.
+    prelude_info.fast_dispatch_hint = prelude_info.return_to_dispatcher;
+
     prelude_info.return_from_run_code = code.xptr<void*>();
     {
         code.l(return_from_run_code);
