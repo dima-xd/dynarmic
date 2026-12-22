@@ -116,7 +116,7 @@ public:
 using ArmTestEnv = A32TestEnv<u32, 0xEAFFFFFE>;
 using ThumbTestEnv = A32TestEnv<u16, 0xE7FEE7FE>;
 
-class A32FastmemTestEnv final : public Dynarmic::A32::UserCallbacks {
+class A32FastmemTestEnv : public Dynarmic::A32::UserCallbacks {
 public:
     u64 ticks_left = 0;
     char* backing_memory = nullptr;

@@ -23,6 +23,10 @@ struct CodeGenerator;
 struct Label;
 }  // namespace oaknut
 
+namespace Dynarmic {
+class ExclusiveMonitor;
+}  // namespace Dynarmic
+
 namespace Dynarmic::FP {
 class FPCR;
 }  // namespace Dynarmic::FP
@@ -58,6 +62,10 @@ enum class LinkTarget {
     ExclusiveReadMemory32,
     ExclusiveReadMemory64,
     ExclusiveReadMemory128,
+    WrappedExclusiveReadMemory8,
+    WrappedExclusiveReadMemory16,
+    WrappedExclusiveReadMemory32,
+    WrappedExclusiveReadMemory64,
     WriteMemory8,
     WriteMemory16,
     WriteMemory32,
@@ -73,6 +81,10 @@ enum class LinkTarget {
     ExclusiveWriteMemory32,
     ExclusiveWriteMemory64,
     ExclusiveWriteMemory128,
+    WrappedExclusiveWriteMemory8,
+    WrappedExclusiveWriteMemory16,
+    WrappedExclusiveWriteMemory32,
+    WrappedExclusiveWriteMemory64,
     CallSVC,
     ExceptionRaised,
     InstructionSynchronizationBarrierRaised,
@@ -136,6 +148,12 @@ struct EmitConfig {
     bool recompile_on_fastmem_failure;
     size_t fastmem_address_space_bits;
     bool silently_mirror_fastmem;
+
+    // Exclusive accesses
+    ExclusiveMonitor* global_monitor;
+    size_t processor_id;
+    bool fastmem_exclusive_access;
+    bool recompile_on_exclusive_fastmem_failure;
 
     // Timing
     bool wall_clock_cntpct;

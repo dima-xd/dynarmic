@@ -5,19 +5,20 @@
 
 #include "dynarmic/interface/exclusive_monitor.h"
 
-#include <algorithm>
-
 #include <mcl/assert.hpp>
 
 namespace Dynarmic {
 
 ExclusiveMonitor::ExclusiveMonitor(size_t processor_count)
-        : exclusive_addresses(processor_count, INVALID_EXCLUSIVE_ADDRESS),
-          exclusive_values(processor_count),
-          exclusive_generations(processor_count, 0) {}
+        : reservations(processor_count) {
+    ASSERT(processor_count <= GENERATION_STEP);
+    for (size_t i = 0; i < processor_count; ++i) {
+        reservations[i].next_generation = i;
+    }
+}
 
 size_t ExclusiveMonitor::GetProcessorCount() const {
-    return exclusive_addresses.size();
+    return reservations.size();
 }
 
 void ExclusiveMonitor::Lock() {
@@ -39,26 +40,27 @@ bool ExclusiveMonitor::CheckAndClear(size_t processor_id, VAddr address) {
     // fails there instead. What is left for the monitor is the part the guest
     // cannot get from a compare-exchange: a store with no matching load of the
     // same address has to fail.
-    const VAddr reserved =
-        __atomic_load_n(&exclusive_addresses[processor_id], __ATOMIC_RELAXED);
+    const VAddr reserved = __atomic_load_n(&reservations[processor_id].address, __ATOMIC_RELAXED);
     if (reserved != masked_address) {
         return false;
     }
 
-    __atomic_store_n(&exclusive_addresses[processor_id], INVALID_EXCLUSIVE_ADDRESS,
+    __atomic_store_n(&reservations[processor_id].address, INVALID_EXCLUSIVE_ADDRESS,
                      __ATOMIC_RELAXED);
     return true;
 }
 
 void ExclusiveMonitor::Clear() {
     Lock();
-    std::fill(exclusive_addresses.begin(), exclusive_addresses.end(), INVALID_EXCLUSIVE_ADDRESS);
+    for (Reservation& reservation : reservations) {
+        reservation.address = INVALID_EXCLUSIVE_ADDRESS;
+    }
     Unlock();
 }
 
 void ExclusiveMonitor::ClearProcessor(size_t processor_id) {
     Lock();
-    exclusive_addresses[processor_id] = INVALID_EXCLUSIVE_ADDRESS;
+    reservations[processor_id].address = INVALID_EXCLUSIVE_ADDRESS;
     Unlock();
 }
 

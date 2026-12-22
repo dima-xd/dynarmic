@@ -155,6 +155,52 @@ static void* EmitExclusiveWriteCallTrampoline(oaknut::CodeGenerator& code, const
     return target;
 }
 
+// Calls one of the exclusive trampolines above with every register but
+// Xscratch0 preserved. Address in Xscratch0, value in Xscratch1.
+static void* EmitWrappedExclusiveCallTrampoline(oaknut::CodeGenerator& code, void* exclusive_fn) {
+    using namespace oaknut::util;
+
+    constexpr u64 save_regs = ABI_CALLER_SAVE;
+
+    void* target = code.xptr<void*>();
+    ABI_PushRegisters(code, save_regs, 0);
+    code.MOV(X1, Xscratch0);
+    code.MOV(X2, Xscratch1);
+    code.BL(exclusive_fn);
+    code.MOV(Xscratch0, X0);
+    ABI_PopRegisters(code, save_regs, 0);
+    code.RET();
+
+    return target;
+}
+
+// The inline exclusive store accesses memory between its LDAXR and STLXR. The
+// architecture leaves it to the core whether such a pair can succeed. On a core
+// where it cannot, the guest would retry for ever.
+static bool HostAllowsAccessInExclusivePair() {
+    static const bool result = [] {
+        alignas(64) u64 word = 0;
+        alignas(64) u64 other = 0;
+        for (size_t i = 0; i < 1000; i++) {
+            u64 value, temp;
+            u32 failed;
+            __asm__ volatile(
+                "ldaxr %x[value], [%[word]]\n"
+                "ldr %x[temp], [%[other]]\n"
+                "str %x[temp], [%[other]]\n"
+                "stlxr %w[failed], %x[value], [%[word]]\n"
+                : [value] "=&r"(value), [temp] "=&r"(temp), [failed] "=&r"(failed)
+                : [word] "r"(&word), [other] "r"(&other)
+                : "memory");
+            if (failed == 0) {
+                return true;
+            }
+        }
+        return false;
+    }();
+    return result;
+}
+
 A32AddressSpace::A32AddressSpace(const A32::UserConfig& conf)
         : AddressSpace(conf.code_cache_size)
         , conf(conf) {
@@ -202,6 +248,10 @@ void A32AddressSpace::EmitPrelude() {
     prelude_info.exclusive_read_memory_16 = EmitExclusiveReadCallTrampoline<&A32::UserCallbacks::MemoryRead16, u16>(code, conf);
     prelude_info.exclusive_read_memory_32 = EmitExclusiveReadCallTrampoline<&A32::UserCallbacks::MemoryRead32, u32>(code, conf);
     prelude_info.exclusive_read_memory_64 = EmitExclusiveReadCallTrampoline<&A32::UserCallbacks::MemoryRead64, u64>(code, conf);
+    prelude_info.wrapped_exclusive_read_memory_8 = EmitWrappedExclusiveCallTrampoline(code, prelude_info.exclusive_read_memory_8);
+    prelude_info.wrapped_exclusive_read_memory_16 = EmitWrappedExclusiveCallTrampoline(code, prelude_info.exclusive_read_memory_16);
+    prelude_info.wrapped_exclusive_read_memory_32 = EmitWrappedExclusiveCallTrampoline(code, prelude_info.exclusive_read_memory_32);
+    prelude_info.wrapped_exclusive_read_memory_64 = EmitWrappedExclusiveCallTrampoline(code, prelude_info.exclusive_read_memory_64);
     prelude_info.write_memory_8 = EmitCallTrampoline<&A32::UserCallbacks::MemoryWrite8>(code, conf.callbacks);
     prelude_info.write_memory_16 = EmitCallTrampoline<&A32::UserCallbacks::MemoryWrite16>(code, conf.callbacks);
     prelude_info.write_memory_32 = EmitCallTrampoline<&A32::UserCallbacks::MemoryWrite32>(code, conf.callbacks);
@@ -214,6 +264,10 @@ void A32AddressSpace::EmitPrelude() {
     prelude_info.exclusive_write_memory_16 = EmitExclusiveWriteCallTrampoline<&A32::UserCallbacks::MemoryWriteExclusive16, u16>(code, conf);
     prelude_info.exclusive_write_memory_32 = EmitExclusiveWriteCallTrampoline<&A32::UserCallbacks::MemoryWriteExclusive32, u32>(code, conf);
     prelude_info.exclusive_write_memory_64 = EmitExclusiveWriteCallTrampoline<&A32::UserCallbacks::MemoryWriteExclusive64, u64>(code, conf);
+    prelude_info.wrapped_exclusive_write_memory_8 = EmitWrappedExclusiveCallTrampoline(code, prelude_info.exclusive_write_memory_8);
+    prelude_info.wrapped_exclusive_write_memory_16 = EmitWrappedExclusiveCallTrampoline(code, prelude_info.exclusive_write_memory_16);
+    prelude_info.wrapped_exclusive_write_memory_32 = EmitWrappedExclusiveCallTrampoline(code, prelude_info.exclusive_write_memory_32);
+    prelude_info.wrapped_exclusive_write_memory_64 = EmitWrappedExclusiveCallTrampoline(code, prelude_info.exclusive_write_memory_64);
     prelude_info.call_svc = EmitCallTrampoline<&A32::UserCallbacks::CallSVC>(code, conf.callbacks);
     prelude_info.exception_raised = EmitCallTrampoline<&A32::UserCallbacks::ExceptionRaised>(code, conf.callbacks);
     prelude_info.isb_raised = EmitCallTrampoline<&A32::UserCallbacks::InstructionSynchronizationBarrierRaised>(code, conf.callbacks);
@@ -397,6 +451,11 @@ EmitConfig A32AddressSpace::GetEmitConfig() {
         .recompile_on_fastmem_failure = conf.recompile_on_fastmem_failure,
         .fastmem_address_space_bits = 32,
         .silently_mirror_fastmem = true,
+
+        .global_monitor = conf.global_monitor,
+        .processor_id = conf.processor_id,
+        .fastmem_exclusive_access = conf.fastmem_exclusive_access && HostAllowsAccessInExclusivePair(),
+        .recompile_on_exclusive_fastmem_failure = conf.recompile_on_exclusive_fastmem_failure,
 
         .wall_clock_cntpct = conf.wall_clock_cntpct,
         .enable_cycle_counting = conf.enable_cycle_counting,

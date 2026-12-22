@@ -569,6 +569,12 @@ EmitConfig A64AddressSpace::GetEmitConfig() {
         .fastmem_address_space_bits = conf.fastmem_address_space_bits,
         .silently_mirror_fastmem = conf.silently_mirror_fastmem,
 
+        // Only the A32 frontend has wrapped exclusive fallbacks.
+        .global_monitor = conf.global_monitor,
+        .processor_id = conf.processor_id,
+        .fastmem_exclusive_access = false,
+        .recompile_on_exclusive_fastmem_failure = false,
+
         .wall_clock_cntpct = conf.wall_clock_cntpct,
         .enable_cycle_counting = conf.enable_cycle_counting,
 

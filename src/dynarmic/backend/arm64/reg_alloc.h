@@ -276,6 +276,9 @@ public:
         }
     }
 
+    /// A register that holds value and that the caller may overwrite.
+    auto ScratchImmX(u64 value) { return RAReg<oaknut::XReg>{*this, RWType::Read, IR::Value{value}, nullptr}; }
+
     void PrepareForCall(std::optional<Argument::copyable_reference> arg0 = {}, std::optional<Argument::copyable_reference> arg1 = {}, std::optional<Argument::copyable_reference> arg2 = {}, std::optional<Argument::copyable_reference> arg3 = {});
 
     void DefineAsExisting(IR::Inst* inst, Argument& arg);
