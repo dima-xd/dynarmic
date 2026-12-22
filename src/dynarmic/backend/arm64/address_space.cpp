@@ -89,9 +89,7 @@ void AddressSpace::ClearFastDispatchTable() {
         return;
     }
 
-    for (FastDispatchEntry& entry : *fast_dispatch_table) {
-        entry.location_descriptor = kEmptyDescriptor;
-    }
+    fast_dispatch_table->fill({});
 }
 
 void AddressSpace::RetireFastDispatch(IR::LocationDescriptor descriptor) {
@@ -102,7 +100,7 @@ void AddressSpace::RetireFastDispatch(IR::LocationDescriptor descriptor) {
     // The slot may hold another location, which is still valid.
     FastDispatchEntry& entry = (*fast_dispatch_table)[FastDispatchIndex(descriptor.Value())];
     if (entry.location_descriptor == descriptor.Value()) {
-        entry.location_descriptor = kEmptyDescriptor;
+        entry = {};
     }
 }
 

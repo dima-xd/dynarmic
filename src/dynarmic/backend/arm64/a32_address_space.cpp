@@ -338,7 +338,6 @@ void A32AddressSpace::EmitPrelude() {
     prelude_info.fast_dispatch_hint = prelude_info.return_to_dispatcher;
     if (conf.HasOptimization(OptimizationFlag::FastDispatch)) {
         fast_dispatch_table = std::make_unique<std::array<FastDispatchEntry, kFastDispatchSize>>();
-        ClearFastDispatchTable();
 
         prelude_info.fast_dispatch_hint = code.xptr<void*>();
 

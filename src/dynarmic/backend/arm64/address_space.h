@@ -76,9 +76,15 @@ protected:
 
     // Host entry points of indirect branch targets. Only allocated when the
     // frontend uses it.
+    //
+    // Not synchronised: only the thread inside Run or Step touches the table.
+    // It fills an entry when the emitted handler misses, and drops entries
+    // outside the emitted code, in Emit when the cache is full, or on a fastmem
+    // fault, which stops a block and never the handler. Other threads only
+    // queue an invalidation and set the halt flag.
     struct alignas(16) FastDispatchEntry {
-        u64 location_descriptor;
-        CodePtr code_ptr;
+        u64 location_descriptor = kEmptyDescriptor;
+        CodePtr code_ptr = nullptr;
     };
     static_assert(sizeof(FastDispatchEntry) == 16, "the emitted handler scales the index by 16");
 
