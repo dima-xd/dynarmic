@@ -191,6 +191,44 @@ static void EmitAddCycles(oaknut::CodeGenerator& code, EmitContext& ctx, size_t 
     }
 }
 
+// A32 Advanced SIMD uses StandardFPSCRValue, which can differ from the
+// surrounding scalar mode. Keep it live only across operations whose lowering
+// is known to have no call, guest memory access or side exit.
+static bool NeedsStandardFPCR(const IR::Inst& inst, bool active) {
+    switch (inst.GetOpcode()) {
+    case IR::Opcode::FPVectorAdd32:
+    case IR::Opcode::FPVectorMul32:
+    case IR::Opcode::FPVectorSub32:
+        return !inst.GetArg(2).GetU1();
+    case IR::Opcode::A32GetVector:
+    case IR::Opcode::A32SetVector:
+    case IR::Opcode::A32GetExtendedRegister32:
+    case IR::Opcode::A32GetExtendedRegister64:
+    case IR::Opcode::A32SetExtendedRegister32:
+    case IR::Opcode::A32SetExtendedRegister64:
+    case IR::Opcode::VectorBroadcastElement32:
+    case IR::Opcode::VectorBroadcastElementLower32:
+    case IR::Opcode::VectorBroadcast32:
+    case IR::Opcode::VectorGetElement32:
+    case IR::Opcode::VectorSetElement32:
+    case IR::Opcode::VectorZeroUpper:
+    case IR::Opcode::Identity:
+    case IR::Opcode::Void:
+        return active;
+    default:
+        return false;
+    }
+}
+
+static void SelectFPCR(oaknut::CodeGenerator& code, EmitContext& ctx, bool standard) {
+    if (standard == ctx.standard_fpcr_active) {
+        return;
+    }
+    code.MOV(Wscratch0, ctx.FPCR(!standard).Value());
+    code.MSR(oaknut::SystemReg::FPCR, Xscratch0);
+    ctx.standard_fpcr_active = standard;
+}
+
 EmittedBlockInfo EmitArm64(oaknut::CodeGenerator& code, IR::Block block, const EmitConfig& conf, FastmemManager& fastmem_manager) {
     if (conf.very_verbose_debugging_output) {
         std::puts(IR::DumpBlock(block).c_str());
@@ -217,8 +255,12 @@ EmittedBlockInfo EmitArm64(oaknut::CodeGenerator& code, IR::Block block, const E
         code.l(pass);
     }
 
+    const bool group_fpcr = conf.emit_terminal == EmitA32Terminal && !conf.very_verbose_debugging_output && ctx.FPCR(false) != ctx.FPCR();
     for (auto iter = block.begin(); iter != block.end(); ++iter) {
         IR::Inst* inst = &*iter;
+        if (group_fpcr) {
+            SelectFPCR(code, ctx, NeedsStandardFPCR(*inst, ctx.standard_fpcr_active));
+        }
 
         switch (inst->GetOpcode()) {
 #define OPCODE(name, type, ...)                    \
@@ -250,6 +292,7 @@ EmittedBlockInfo EmitArm64(oaknut::CodeGenerator& code, IR::Block block, const E
         }
     }
 
+    SelectFPCR(code, ctx, false);
     fpsr_manager.Spill();
 
     reg_alloc.AssertNoMoreUses();
