@@ -526,6 +526,36 @@ TEST_CASE("arm: PackedAbsDiffSumS8", "[arm][A32]") {
     REQUIRE(jit.Cpsr() == 0xb0000010);
 }
 
+TEST_CASE("arm: NEON preserves scalar FP modes within and across blocks", "[arm][A32]") {
+    ArmTestEnv test_env;
+    A32::Jit jit{GetUserConfig(&test_env)};
+    test_env.code_mem = {
+        0xf3400d52,  // vmul.f32 q8, q0, q1
+        0xf2442d46,  // vadd.f32 q9, q2, q3
+        0xee208a02,  // vmul.f32 s16, s0, s4
+        0xf2604d42,  // vsub.f32 q10, q0, q1
+        0xeaffffff,  // b +#4
+        0xee748a06,  // vadd.f32 s17, s8, s12
+        0xeafffffe,  // b +#0
+    };
+
+    jit.SetCpsr(0x000001d0);
+    jit.SetFpscr(1u << 22);          // Round towards +infinity, FZ off
+    jit.ExtRegs()[0] = 0x00800000;   // Smallest positive normal
+    jit.ExtRegs()[4] = 0x3f000000;   // 0.5
+    jit.ExtRegs()[8] = 0x3f800000;   // 1.0
+    jit.ExtRegs()[12] = 0x33800000;  // Half an ULP at 1.0
+
+    test_env.ticks_left = 7;
+    jit.Run();
+
+    CHECK(jit.ExtRegs()[32] == 0);           // NEON flushes the product to zero
+    CHECK(jit.ExtRegs()[36] == 0x3f800000);  // NEON rounds to nearest
+    CHECK(jit.ExtRegs()[16] == 0x00400000);  // Scalar product in the same block
+    CHECK(jit.ExtRegs()[40] == 0xbf000000);  // NEON rounds to nearest again
+    CHECK(jit.ExtRegs()[17] == 0x3f800001);  // Scalar sum in the next block
+}
+
 TEST_CASE("arm: vclt.f32 with zero", "[arm][A32]") {
     ArmTestEnv test_env;
     A32::Jit jit{GetUserConfig(&test_env)};
