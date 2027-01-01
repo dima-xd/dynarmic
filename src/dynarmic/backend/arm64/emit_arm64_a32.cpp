@@ -679,6 +679,8 @@ void EmitIR<IR::Opcode::A32SetFpscr>(oaknut::CodeGenerator& code, EmitContext& c
     code.LDR(Wscratch0, Xstate, offsetof(A32JitState, upper_location_descriptor));
     code.MOV(Wscratch1, 0x07f7'0000);
     code.AND(Wscratch1, Wfpscr, Wscratch1);
+    // The next block can run without reloading FPCR from the descriptor.
+    code.MSR(oaknut::SystemReg::FPCR, Xscratch1);
     code.AND(Wscratch0, Wscratch0, 0x0000'ffff);
     code.ORR(Wscratch0, Wscratch0, Wscratch1);
     code.STR(Wscratch0, Xstate, offsetof(A32JitState, upper_location_descriptor));

@@ -622,6 +622,37 @@ TEST_CASE("arm: vmsr, vcmp, vmrs", "[arm][A32]") {
     jit.Run();
 }
 
+TEST_CASE("arm: vmsr updates scalar rounding and flush-to-zero within a run", "[arm][A32]") {
+    ArmTestEnv test_env;
+    A32::Jit jit{GetUserConfig(&test_env)};
+    test_env.code_mem = {
+        0xeee10a10,  // vmsr fpscr, r0
+        0xee302a20,  // vadd.f32 s4, s0, s1
+        0xee612a21,  // vmul.f32 s5, s2, s3
+        0xeee11a10,  // vmsr fpscr, r1
+        0xee303a20,  // vadd.f32 s6, s0, s1
+        0xee613a21,  // vmul.f32 s7, s2, s3
+        0xeafffffe,  // b +#0
+    };
+
+    jit.SetCpsr(0x000001d0);
+    jit.SetFpscr(0);
+    jit.Regs()[0] = (1u << 24) | (1u << 22);  // FZ, round towards +infinity
+    jit.Regs()[1] = 0;
+    jit.ExtRegs()[0] = 0x3f800000;  // 1.0
+    jit.ExtRegs()[1] = 0x33800000;  // Half an ULP at 1.0
+    jit.ExtRegs()[2] = 0x00800000;  // Smallest positive normal
+    jit.ExtRegs()[3] = 0x3f000000;  // 0.5
+
+    test_env.ticks_left = 7;
+    jit.Run();
+
+    CHECK(jit.ExtRegs()[4] == 0x3f800001);
+    CHECK(jit.ExtRegs()[5] == 0);
+    CHECK(jit.ExtRegs()[6] == 0x3f800000);
+    CHECK(jit.ExtRegs()[7] == 0x00400000);
+}
+
 TEST_CASE("arm: sdiv maximally", "[arm][A32]") {
     ArmTestEnv test_env;
     A32::Jit jit{GetUserConfig(&test_env)};
