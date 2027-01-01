@@ -91,6 +91,7 @@ struct Relocation {
 
 enum class BlockRelocationType {
     Branch,
+    BranchStandardFPCR,
     MoveToScratch1,
 };
 
@@ -102,6 +103,8 @@ struct BlockRelocation {
 struct EmittedBlockInfo {
     CodePtr entry_point;
     size_t size;
+    // A direct A32 link may skip the initial FPCR write. Zero means no such entry.
+    size_t standard_fpcr_offset = 0;
     std::vector<Relocation> relocations;
     tsl::robin_map<IR::LocationDescriptor, std::vector<BlockRelocation>> block_relocations;
     tsl::robin_map<std::ptrdiff_t, FastmemPatchInfo> fastmem_patch_info;

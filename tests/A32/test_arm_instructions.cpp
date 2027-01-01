@@ -795,6 +795,48 @@ TEST_CASE("arm: NEON across 32-bit shifts and indexed loads preserves scalar rou
     }
 }
 
+TEST_CASE("arm: A32 NEON links restore scalar mode when the target changes", "[arm][A32]") {
+    ArmTestEnv env;
+    env.code_mem = {
+        0xf2400d42,  // vadd.f32 q8, q0, q1
+        0xea000005,  // b 0x20
+        0, 0, 0, 0, 0, 0,
+        0xf2402d42,  // vadd.f32 q9, q0, q1
+        0xee30ca02,  // vadd.f32 s24, s0, s4
+        0xeafffffe,  // b .
+    };
+    A32::Jit jit{GetUserConfig(&env)};
+    const auto run = [&](u64 ticks) {
+        jit.Regs()[15] = 0;
+        jit.SetCpsr(0x1d0);
+        jit.SetFpscr(1u << 22);  // Round towards +infinity
+        jit.ExtRegs().fill(0);
+        jit.ExtRegs()[0] = 0x3f800000;
+        jit.ExtRegs()[4] = 0x33800000;  // Half an ulp at 1
+        env.ticks_left = ticks;
+        jit.Run();
+        CHECK(jit.ExtRegs()[32] == 0x3f800000);
+    };
+    for (int pass = 0; pass < 2; ++pass) {
+        run(5);
+        CHECK(jit.ExtRegs()[36] == 0x3f800000);
+        CHECK(jit.ExtRegs()[24] == 0x3f800001);
+    }
+    run(2);
+    CHECK(jit.Regs()[15] == 0x20);
+    CHECK(jit.ExtRegs()[36] == 0);
+    CHECK(jit.ExtRegs()[24] == 0);
+
+    env.code_mem[8] = 0xee306a02;  // vadd.f32 s12, s0, s4
+    jit.InvalidateCacheRange(0x20, 4);
+    for (int pass = 0; pass < 2; ++pass) {
+        run(5);
+        CHECK(jit.ExtRegs()[12] == 0x3f800001);
+        CHECK(jit.ExtRegs()[36] == 0);
+        CHECK(jit.ExtRegs()[24] == 0x3f800001);
+    }
+}
+
 TEST_CASE("arm: Memory access (fastmem)", "[arm][A32]") {
     constexpr size_t address_width = 12;
     constexpr size_t memory_size = 1ull << address_width;  // 4K
