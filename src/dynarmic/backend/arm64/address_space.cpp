@@ -320,6 +320,15 @@ void AddressSpace::LinkBlockLinks(const CodePtr entry_point, const CodePtr targe
         c.set_xptr(reinterpret_cast<u32*>(entry_point + ptr_offset));
 
         switch (type) {
+        case BlockRelocationType::BranchStandardFPCR: {
+            const size_t offset = target_ptr ? block_infos.at(target_ptr).standard_fpcr_offset : 0;
+            if (offset != 0) {
+                c.B((void*)(target_ptr + offset));
+            } else {
+                c.NOP();
+            }
+            break;
+        }
         case BlockRelocationType::Branch:
             if (target_ptr) {
                 c.B((void*)target_ptr);

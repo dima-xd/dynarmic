@@ -3,6 +3,9 @@
  * SPDX-License-Identifier: 0BSD
  */
 
+#include <utility>
+
+#include <boost/variant/get.hpp>
 #include <mcl/bit/bit_field.hpp>
 #include <oaknut/oaknut.hpp>
 
@@ -67,15 +70,26 @@ void EmitA32Terminal(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Term::Li
         if (ctx.conf.enable_cycle_counting) {
             code.CMP(Xticks, 0);
             code.B(LE, fail);
-            EmitBlockLinkRelocation(code, ctx, terminal.next, BlockRelocationType::Branch);
         } else {
             code.LDAR(Wscratch0, Xhalt);
             code.CBNZ(Wscratch0, fail);
-            EmitBlockLinkRelocation(code, ctx, terminal.next, BlockRelocationType::Branch);
         }
+        // A missing or scalar-only target falls through to the ordinary link.
+        if (ctx.standard_fpcr_active) {
+            EmitBlockLinkRelocation(code, ctx, terminal.next, BlockRelocationType::BranchStandardFPCR);
+            ctx.EmitFPCR(code, false);
+        }
+        EmitBlockLinkRelocation(code, ctx, terminal.next, BlockRelocationType::Branch);
     }
 
+    // A failed tick or halt check bypassed both links and still needs the restore.
+    oaknut::Label unlinked;
+    if (ctx.standard_fpcr_active) {
+        code.B(unlinked);
+    }
     code.l(fail);
+    ctx.SelectFPCR(code, false);
+    code.l(unlinked);
     code.MOV(Wscratch0, A32::LocationDescriptor{terminal.next}.PC());
     code.STR(Wscratch0, Xstate, offsetof(A32JitState, regs) + sizeof(u32) * 15);
     EmitRelocation(code, ctx, LinkTarget::ReturnToDispatcher);
@@ -85,6 +99,10 @@ void EmitA32Terminal(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Term::Li
     EmitSetUpperLocationDescriptor(code, ctx, terminal.next, initial_location);
 
     if (ctx.conf.HasOptimization(OptimizationFlag::BlockLinking) && !is_single_step) {
+        if (ctx.standard_fpcr_active) {
+            EmitBlockLinkRelocation(code, ctx, terminal.next, BlockRelocationType::BranchStandardFPCR);
+            ctx.SelectFPCR(code, false);
+        }
         EmitBlockLinkRelocation(code, ctx, terminal.next, BlockRelocationType::Branch);
     }
 
@@ -159,7 +177,18 @@ void EmitA32Terminal(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Term::Te
 
 void EmitA32Terminal(oaknut::CodeGenerator& code, EmitContext& ctx) {
     const A32::LocationDescriptor location{ctx.block.Location()};
-    EmitA32Terminal(code, ctx, ctx.block.GetTerminal(), location.SetSingleStepping(false), location.SingleStepping());
+    auto terminal = ctx.block.GetTerminal();
+    if (ctx.standard_fpcr_active) {
+        // Only a top-level direct edge can carry the mode. Keep all other
+        // exits, including nested conditions and single steps, scalar.
+        const auto* link = boost::get<IR::Term::LinkBlock>(&terminal);
+        const auto* fast = boost::get<IR::Term::LinkBlockFast>(&terminal);
+        if (location.SingleStepping() || !ctx.conf.HasOptimization(OptimizationFlag::BlockLinking)
+            || (!link && !fast) || ctx.conf.descriptor_to_fpcr(link ? link->next : fast->next) != ctx.FPCR()) {
+            ctx.SelectFPCR(code, false);
+        }
+    }
+    EmitA32Terminal(code, ctx, std::move(terminal), location.SetSingleStepping(false), location.SingleStepping());
 }
 
 void EmitA32ConditionFailedTerminal(oaknut::CodeGenerator& code, EmitContext& ctx) {

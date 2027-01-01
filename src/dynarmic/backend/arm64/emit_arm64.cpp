@@ -263,6 +263,24 @@ void EmitContext::SelectFPCR(oaknut::CodeGenerator& code, bool standard) {
     }
 }
 
+// A linked predecessor can enter immediately after the FPCR load if the
+// first mode-dependent operation uses standard mode. A slow memory path
+// restores scalar mode itself before invoking callbacks.
+static bool StartsInStandardFPCR(const EmitContext& ctx) {
+    for (const auto& inst : ctx.block) {
+        if (NeedsStandardFPCR(inst, false)) {
+            return true;
+        }
+        if (!NeedsStandardFPCR(inst, true)) {
+            return false;
+        }
+        if ((inst.GetOpcode() == IR::Opcode::A32ReadMemory64 || inst.GetOpcode() == IR::Opcode::A32WriteMemory64) && !ctx.conf.fastmem_pointer) {
+            return false;
+        }
+    }
+    return false;
+}
+
 EmittedBlockInfo EmitArm64(oaknut::CodeGenerator& code, IR::Block block, const EmitConfig& conf, FastmemManager& fastmem_manager) {
     if (conf.very_verbose_debugging_output) {
         std::puts(IR::DumpBlock(block).c_str());
@@ -290,6 +308,10 @@ EmittedBlockInfo EmitArm64(oaknut::CodeGenerator& code, IR::Block block, const E
     }
 
     const bool group_fpcr = conf.emit_terminal == EmitA32Terminal && !conf.very_verbose_debugging_output && ctx.FPCR(false) != ctx.FPCR();
+    if (group_fpcr && conf.HasOptimization(OptimizationFlag::BlockLinking) && block.GetCondition() == IR::Cond::AL && StartsInStandardFPCR(ctx)) {
+        ctx.SelectFPCR(code, true);
+        ebi.standard_fpcr_offset = code.xptr<CodePtr>() - ebi.entry_point;
+    }
     for (auto iter = block.begin(); iter != block.end(); ++iter) {
         IR::Inst* inst = &*iter;
         if (group_fpcr) {
@@ -326,7 +348,6 @@ EmittedBlockInfo EmitArm64(oaknut::CodeGenerator& code, IR::Block block, const E
         }
     }
 
-    ctx.SelectFPCR(code, false);
     fpsr_manager.Spill();
 
     reg_alloc.AssertNoMoreUses();
@@ -353,6 +374,7 @@ void EmitBlockLinkRelocation(oaknut::CodeGenerator& code, EmitContext& ctx, cons
     ctx.ebi.block_relocations[descriptor].emplace_back(BlockRelocation{code.xptr<CodePtr>() - ctx.ebi.entry_point, type});
     switch (type) {
     case BlockRelocationType::Branch:
+    case BlockRelocationType::BranchStandardFPCR:
         code.NOP();
         break;
     case BlockRelocationType::MoveToScratch1:
