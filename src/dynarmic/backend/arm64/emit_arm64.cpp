@@ -192,14 +192,39 @@ static void EmitAddCycles(oaknut::CodeGenerator& code, EmitContext& ctx, size_t 
 }
 
 // A32 Advanced SIMD uses StandardFPSCRValue, which can differ from the
-// surrounding scalar mode. Keep it live only across operations whose lowering
-// is known to have no call, guest memory access or side exit.
+// surrounding scalar mode. Only keep it live across FPCR-independent operations.
+// The memory emitter restores scalar mode before callbacks and aborts.
 static bool NeedsStandardFPCR(const IR::Inst& inst, bool active) {
     switch (inst.GetOpcode()) {
+    case IR::Opcode::FPVectorRecipEstimate32:
+    case IR::Opcode::FPVectorRSqrtEstimate32:
+        return !inst.GetArg(1).GetU1();
     case IR::Opcode::FPVectorAdd32:
+    case IR::Opcode::FPVectorEqual32:
+    case IR::Opcode::FPVectorGreater32:
+    case IR::Opcode::FPVectorGreaterEqual32:
+    case IR::Opcode::FPVectorMax32:
+    case IR::Opcode::FPVectorMin32:
     case IR::Opcode::FPVectorMul32:
+    case IR::Opcode::FPVectorPairedAddLower32:
+    case IR::Opcode::FPVectorRecipStepFused32:
+    case IR::Opcode::FPVectorRSqrtStepFused32:
     case IR::Opcode::FPVectorSub32:
         return !inst.GetArg(2).GetU1();
+    case IR::Opcode::A32ReadMemory64:
+    case IR::Opcode::A32WriteMemory64:
+    case IR::Opcode::LogicalShiftLeft32:
+    case IR::Opcode::Add32:
+    case IR::Opcode::Sub32:
+    case IR::Opcode::GetNZCVFromOp:
+    case IR::Opcode::A32SetCpsrNZCV:
+    case IR::Opcode::VectorAnd:
+    case IR::Opcode::VectorEor:
+    case IR::Opcode::VectorInterleaveLower32:
+    case IR::Opcode::VectorInterleaveUpper32:
+    case IR::Opcode::ZeroVector:
+    case IR::Opcode::A32GetRegister:
+    case IR::Opcode::A32SetRegister:
     case IR::Opcode::A32GetVector:
     case IR::Opcode::A32SetVector:
     case IR::Opcode::A32GetExtendedRegister32:
@@ -209,8 +234,14 @@ static bool NeedsStandardFPCR(const IR::Inst& inst, bool active) {
     case IR::Opcode::VectorBroadcastElement32:
     case IR::Opcode::VectorBroadcastElementLower32:
     case IR::Opcode::VectorBroadcast32:
+    case IR::Opcode::VectorDeinterleaveEven32:
+    case IR::Opcode::VectorDeinterleaveOdd32:
+    case IR::Opcode::VectorExtract:
     case IR::Opcode::VectorGetElement32:
+    case IR::Opcode::VectorOr:
+    case IR::Opcode::VectorReverseElementsInLongGroups32:
     case IR::Opcode::VectorSetElement32:
+    case IR::Opcode::VectorTranspose32:
     case IR::Opcode::VectorZeroUpper:
     case IR::Opcode::Identity:
     case IR::Opcode::Void:
@@ -220,13 +251,16 @@ static bool NeedsStandardFPCR(const IR::Inst& inst, bool active) {
     }
 }
 
-static void SelectFPCR(oaknut::CodeGenerator& code, EmitContext& ctx, bool standard) {
-    if (standard == ctx.standard_fpcr_active) {
-        return;
-    }
-    code.MOV(Wscratch0, ctx.FPCR(!standard).Value());
+void EmitContext::EmitFPCR(oaknut::CodeGenerator& code, bool standard) const {
+    code.MOV(Wscratch0, FPCR(!standard).Value());
     code.MSR(oaknut::SystemReg::FPCR, Xscratch0);
-    ctx.standard_fpcr_active = standard;
+}
+
+void EmitContext::SelectFPCR(oaknut::CodeGenerator& code, bool standard) {
+    if (standard != standard_fpcr_active) {
+        EmitFPCR(code, standard);
+        standard_fpcr_active = standard;
+    }
 }
 
 EmittedBlockInfo EmitArm64(oaknut::CodeGenerator& code, IR::Block block, const EmitConfig& conf, FastmemManager& fastmem_manager) {
@@ -259,7 +293,7 @@ EmittedBlockInfo EmitArm64(oaknut::CodeGenerator& code, IR::Block block, const E
     for (auto iter = block.begin(); iter != block.end(); ++iter) {
         IR::Inst* inst = &*iter;
         if (group_fpcr) {
-            SelectFPCR(code, ctx, NeedsStandardFPCR(*inst, ctx.standard_fpcr_active));
+            ctx.SelectFPCR(code, NeedsStandardFPCR(*inst, ctx.standard_fpcr_active));
         }
 
         switch (inst->GetOpcode()) {
@@ -292,7 +326,7 @@ EmittedBlockInfo EmitArm64(oaknut::CodeGenerator& code, IR::Block block, const E
         }
     }
 
-    SelectFPCR(code, ctx, false);
+    ctx.SelectFPCR(code, false);
     fpsr_manager.Spill();
 
     reg_alloc.AssertNoMoreUses();

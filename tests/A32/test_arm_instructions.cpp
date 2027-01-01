@@ -556,6 +556,49 @@ TEST_CASE("arm: NEON preserves scalar FP modes within and across blocks", "[arm]
     CHECK(jit.ExtRegs()[17] == 0x3f800001);  // Scalar sum in the next block
 }
 
+TEST_CASE("arm: NEON shuffles and core register moves preserve FP modes", "[arm][A32]") {
+    ArmTestEnv test_env;
+    A32::Jit jit{GetUserConfig(&test_env)};
+    test_env.code_mem = {
+        0xf2400d42,  // vadd.f32 q8, q0, q1
+        0xf2f024e0,  // vext.32 q9, q8, q8, #1
+        0xf3f84062,  // vrev64.32 q10, q9
+        0xf26461d6,  // vorr q11, q10, q3
+        0xf3fa20e6,  // vtrn.32 q9, q11
+        0xf3fa2166,  // vuzp.32 q9, q11
+        0xe1a02001,  // mov r2, r1
+        0xee222b90,  // vmov.32 d18[1], r2
+        0xf3428dd8,  // vmul.f32 q12, q9, q4
+        0xee30ca02,  // vadd.f32 s24, s0, s4
+        0xeafffffe,  // b +#0
+    };
+
+    jit.SetCpsr(0x000001d0);
+    jit.SetFpscr(1u << 22);        // Round towards +infinity, FZ off
+    jit.Regs()[1] = 0x00800000;    // Smallest positive normal
+    jit.ExtRegs()[0] = 0x3f800000;
+    jit.ExtRegs()[1] = 0x40000000;
+    jit.ExtRegs()[2] = 0x40400000;
+    jit.ExtRegs()[3] = 0x40800000;
+    jit.ExtRegs()[4] = 0x33800000;  // Half an ULP at 1.0
+    for (size_t i = 0; i < 4; ++i) {
+        jit.ExtRegs()[12 + i] = 0x80000000;
+        jit.ExtRegs()[16 + i] = 0x3f000000;
+    }
+
+    test_env.ticks_left = 11;
+    jit.Run();
+
+    CHECK(jit.ExtRegs()[32] == 0x3f800000);  // NEON rounds to nearest
+    CHECK(jit.Regs()[2] == 0x00800000);
+    CHECK(jit.ExtRegs()[44] == 0xc0400000);  // First lane of q11 is -3
+    CHECK(jit.ExtRegs()[48] == 0x3f800000);
+    CHECK(jit.ExtRegs()[49] == 0);           // NEON flushes the product to zero
+    CHECK(jit.ExtRegs()[50] == 0x3fc00000);
+    CHECK(jit.ExtRegs()[51] == 0x3f000000);
+    CHECK(jit.ExtRegs()[24] == 0x3f800001);  // Scalar rounds towards +infinity
+}
+
 TEST_CASE("arm: vclt.f32 with zero", "[arm][A32]") {
     ArmTestEnv test_env;
     A32::Jit jit{GetUserConfig(&test_env)};
@@ -594,6 +637,162 @@ TEST_CASE("arm: vcvt.s16.f64", "[arm][A32]") {
 
     REQUIRE(jit.ExtRegs()[16] == 0xffff8000);
     REQUIRE(jit.ExtRegs()[17] == 0xffffffff);
+}
+
+TEST_CASE("arm: NEON across 64-bit fastmem accesses restores scalar rounding", "[arm][A32]") {
+    alignas(4096) std::array<char, 4096> memory{};
+    A32FastmemTestEnv env{memory.data()};
+    A32::UserConfig config{&env};
+    config.fastmem_pointer = reinterpret_cast<uintptr_t>(memory.data());
+    config.check_halt_on_memory_access = true;
+    A32::Jit jit{config};
+    const std::array<u32, 7> code{
+        0xf2400d42,  // vadd.f32 q8, q0, q1
+        0xf4602a8f,  // vld1.32 {d18, d19}, [r0]
+        0xf2404de2,  // vadd.f32 q10, q8, q9
+        0xf4414a8f,  // vst1.32 {d20, d21}, [r1]
+        0xf3446dd4,  // vmul.f32 q11, q10, q2
+        0xee30ca02,  // vadd.f32 s24, s0, s4
+        0xeafffffe,  // b .
+    };
+
+    memcpy(memory.data(), code.data(), sizeof(code));
+    jit.SetCpsr(0x000001d0);
+    jit.SetFpscr(1u << 22);  // Round towards +infinity, FZ off
+    jit.Regs()[0] = 0x100;
+    jit.Regs()[1] = 0x200;
+    jit.ExtRegs()[0] = 0x3f800000;
+    jit.ExtRegs()[1] = 0x00800000;  // Smallest positive normal
+    jit.ExtRegs()[4] = 0x33800000;  // Half an ULP at 1.0
+    jit.ExtRegs()[9] = 0x3f000000;
+    const std::array<u32, 4> input{0x33800000, 0, 0x40000000, 0x40400000};
+    memcpy(memory.data() + 0x100, input.data(), sizeof(input));
+
+    env.ticks_left = 7;
+    jit.Run();
+
+    const std::array<u32, 4> expected{0x3f800000, 0x00800000, 0x40000000, 0x40400000};
+    CHECK(memcmp(memory.data() + 0x200, expected.data(), sizeof(expected)) == 0);
+    CHECK(jit.ExtRegs()[45] == 0);  // NEON flushes the product to zero
+    CHECK(jit.ExtRegs()[24] == 0x3f800001);
+}
+
+TEST_CASE("arm: NEON comparisons flush subnormals and restore scalar rounding", "[arm][A32]") {
+    ArmTestEnv env;
+    env.code_mem = {
+        0xf3400d52,  // vmul.f32 q8, q0, q1
+        0xf2402ec4,  // vceq.f32 q9, q8, q2
+        0xf3604ec4,  // vcgt.f32 q10, q8, q2
+        0xf3406ec4,  // vcge.f32 q11, q8, q2
+        0xee317a00,  // vadd.f32 s14, s2, s0
+        0xeafffffe,  // b .
+    };
+    A32::Jit jit{GetUserConfig(&env)};
+    jit.SetCpsr(0x1d0);
+    jit.SetFpscr(1u << 22);  // Round towards +infinity, FZ disabled.
+    auto& v = jit.ExtRegs();
+    v[0] = 0x3f800000;
+    v[1] = 1;           // Smallest positive subnormal
+    v[2] = 0x33800000;  // Half an ulp at 1
+    v[3] = 0x40800000;
+    v[8] = 0x3f800000;
+    v[9] = 0;
+    v[10] = 0;
+    v[11] = 0x41000000;
+    for (size_t i = 4; i < 8; ++i) {
+        v[i] = 0x3f800000;
+    }
+    env.ticks_left = 6;
+    jit.Run();
+
+    CHECK(v[33] == 0);
+    for (size_t i = 0; i < 4; ++i) {
+        CHECK(v[36 + i] == (i < 2 ? 0xffffffffu : 0u));
+        CHECK(v[40 + i] == (i == 2 ? 0xffffffffu : 0u));
+        CHECK(v[44 + i] == (i < 3 ? 0xffffffffu : 0u));
+    }
+    CHECK(v[14] == 0x3f800001);
+    CHECK((jit.Fpscr() & 0x03c00000) == (1u << 22));
+}
+
+TEST_CASE("arm: grouped NEON reciprocal and square root steps agree with single stepping", "[arm][A32]") {
+    ArmTestEnv env;
+    env.code_mem = {
+        0xf3400d52,  // vmul.f32 q8, q0, q1
+        0xf3fb25e0,  // vrsqrte.f32 q9, q8
+        0xf3404df2,  // vmul.f32 q10, q8, q9
+        0xf2646ff2,  // vrsqrts.f32 q11, q10, q9
+        0xf3428df6,  // vmul.f32 q12, q9, q11
+        0xf3fba540,  // vrecpe.f32 q13, q0
+        0xf240cf7a,  // vrecps.f32 q14, q0, q13
+        0xf34aedfc,  // vmul.f32 q15, q13, q14
+        0xee316a60,  // vsub.f32 s12, s2, s1
+        0xeafffffe,  // b .
+    };
+    A32::Jit grouped{GetUserConfig(&env)};
+    A32::Jit stepped{GetUserConfig(&env)};
+    for (u32 mode = 0; mode < 16; ++mode) {
+        for (auto* jit : {&grouped, &stepped}) {
+            jit->Regs()[15] = 0;
+            jit->SetCpsr(0x1d0);
+            jit->SetFpscr(mode << 22);
+            auto& v = jit->ExtRegs();
+            v.fill(0x3f800000);
+            v[0] = 0x40400000;
+            v[1] = 1;
+            v[2] = 0x40000000;
+            v[3] = 0x7fc12345;
+        }
+        env.ticks_left = env.code_mem.size();
+        grouped.Run();
+        env.ticks_left = env.code_mem.size();
+        for (size_t i = 0; i < env.code_mem.size(); ++i) {
+            stepped.Step();
+        }
+        CHECK(grouped.Regs()[15] == stepped.Regs()[15]);
+        CHECK(grouped.ExtRegs() == stepped.ExtRegs());
+        CHECK(grouped.Fpscr() == stepped.Fpscr());
+    }
+}
+
+TEST_CASE("arm: NEON across 32-bit shifts and indexed loads preserves scalar rounding", "[arm][A32]") {
+    alignas(4096) std::array<char, 4096> memory{};
+    A32FastmemTestEnv env{memory.data()};
+    env.MemoryWrite32(0, 0xf2400d42);   // vadd.f32 q8, q0, q1
+    env.MemoryWrite32(4, 0xe1a03211);   // lsl r3, r1, r2
+    env.MemoryWrite32(8, 0xf2402d42);   // vadd.f32 q9, q0, q1
+    env.MemoryWrite32(12, 0xe7904101);  // ldr r4, [r0, r1, lsl #2]
+    env.MemoryWrite32(16, 0xf2404d42);  // vadd.f32 q10, q0, q1
+    env.MemoryWrite32(20, 0xee30ca02);  // vadd.f32 s24, s0, s4
+    env.MemoryWrite32(24, 0xeafffffe);  // b .
+    env.MemoryWrite32(0x10c, 0x12345678);
+
+    for (bool fastmem : {false, true}) {
+        A32::UserConfig config{&env};
+        if (fastmem) {
+            config.fastmem_pointer = reinterpret_cast<uintptr_t>(memory.data());
+        }
+        A32::Jit jit{config};
+        for (const u32 shift : {0u, 2u, 31u, 32u, 255u}) {
+            jit.SetCpsr(0x1d0);
+            jit.SetFpscr(1u << 22);
+            jit.Regs()[0] = 0x100;
+            jit.Regs()[1] = 3;
+            jit.Regs()[2] = shift;
+            jit.Regs()[15] = 0;
+            jit.ExtRegs()[0] = 0x3f800000;
+            jit.ExtRegs()[4] = 0x33800000;
+            env.ticks_left = 7;
+            jit.Run();
+
+            CHECK(jit.Regs()[3] == (shift < 32 ? 3u << shift : 0u));
+            CHECK(jit.Regs()[4] == 0x12345678);
+            CHECK(jit.ExtRegs()[32] == 0x3f800000);
+            CHECK(jit.ExtRegs()[36] == 0x3f800000);
+            CHECK(jit.ExtRegs()[40] == 0x3f800000);
+            CHECK(jit.ExtRegs()[24] == 0x3f800001);
+        }
+    }
 }
 
 TEST_CASE("arm: Memory access (fastmem)", "[arm][A32]") {

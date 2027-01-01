@@ -44,6 +44,9 @@ struct EmitContext {
 
     bool standard_fpcr_active = false;
 
+    void EmitFPCR(oaknut::CodeGenerator& code, bool standard) const;
+    void SelectFPCR(oaknut::CodeGenerator& code, bool standard);
+
     FP::FPCR FPCR(bool fpcr_controlled = true) const {
         const FP::FPCR fpcr = conf.descriptor_to_fpcr(block.Location());
         return fpcr_controlled ? fpcr : fpcr.ASIMDStandardValue();
